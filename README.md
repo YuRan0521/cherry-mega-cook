@@ -27,7 +27,7 @@ Cherry Studio 的 `cherry-tools` 里有 `session_create` / `session_send`，但�
 
 - **11 个 MCP 工具**：建会话、派活、续聊、查状态、读会话、列 agent、知识库检索等。
 - **多轮对话**：`session_create` 后可以反复 `session_send`，发送方拿到回复再决定下一条。
-- **CLI ↔ CLI**：外部 CLI 可以通过 Cherry 里的 agent 间接调用另一个 CLI（例如 Codex、Claude Code、Antigravity、DSH）。
+- **CLI ↔ CLI / 反向派活**：外部 CLI 可以通过 Cherry 里的 agent 间接调用另一个 CLI；Cherry 原生 agent 也可以在交互回合里用 `cherry-tools` 的 cross-session 工具给本地 CLI agent 派活。
 - **不修改 Cherry**：不改 `app.asar`、不改 preload/renderer、不改 schema；控制器只存在于 Cherry 内存里。
 - **常驻可用**：本地 daemon 默认监听 `127.0.0.1:27811`，可安装为登录自启；Cherry 重启后自动重连。
 - **按需开 inspector**：只在有请求时打开 `127.0.0.1:9229`，空闲 15 分钟自动关闭。
@@ -45,6 +45,26 @@ Cherry Studio 的 `cherry-tools` 里有 `session_create` / `session_send`，但�
 - **脚本/自动化**：任何能调 MCP 的脚本、CI、定时器，都可以在 Cherry 运行时把任务派进去。
 
 一句话：**让你电脑上所有的 CLI 全都 mega cook (≧▽≦)ノ**。
+
+### 反向：Cherry 原生 agent 给 CLI 派活
+
+桥本身只负责“外部 CLI → Cherry 会话”；反方向不需要桥，Cherry 原生 agent 自带的 `cherry-tools` 就能做：
+
+```text
+外部 CLI A
+  └─ cherry-bridge（session_create / session_send）
+       └─ Cherry 原生 agent（如自动化 Agent / pi-durable）
+            └─ cherry-tools（session_list / session_create / session_send）
+                 └─ Codex / Claude Code / Antigravity / DSH 等本地 CLI agent
+```
+
+前提：
+
+- 原生 agent 必须处于**交互回合**：UI 里发消息，或用桥的 `headless: false` 发起。定时/headless 回合里，cross-session 工具会被 `SESSION_TOOL_FORBIDDEN` 拦掉。
+- 原生 agent 要挂有 `cherry-tools` 的 cross-session 工具（比如自动化 Agent）；也可以给它挂 `cherry-bridge`，用同一套 session 工具。
+- 目标 CLI 必须是 Cherry 里已经配置好的 local agent，不是任意命令行进程；provider 额度、CLI 登录状态、工具权限照常生效。
+
+已实测：自动化 Agent（`pi-durable`）在原生交互回合里调用 `cherry-tools` 的 `session_list` / `session_create`，成功给 Codex 建会话并拿到回复。因此可以形成“CLI A → Cherry 原生 agent → CLI B”的链，也可以让 Cherry 原生 agent 当调度中枢，把任务分派给多个 CLI。
 
 ## 工作原理
 
@@ -365,6 +385,7 @@ node probe-gateway.mjs <SERVER_ID> bridge_status
 
 - 原生通道：Codex（`local`）、Claude Code（`local`）、自动化 Agent（`pi-durable`）都能建会话并拿到回复。
 - 多轮：自动化 Agent 连续三轮（314 → 314 → 315），三条 user 消息均为纯文本，无工具调用、无定时前缀。
+- 反向派活：自动化 Agent（`pi-durable`）在原生交互回合里用 `cherry-tools` 的 `session_list` / `session_create` 给 Codex 建会话并拿到回复；定时/headless 回合会被 `SESSION_TOOL_FORBIDDEN` 拦截。
 - CLI ↔ CLI：外部 CLI 通过桥在 Cherry 里建会话，目标 agent 在原生回合里可以继续调用 cross-session 工具。
 - 兜底：作业队列路径可用，但延迟和定时前缀如上面所述。
 - 网关：`/v1/mcps` 代理握手成功；`register.mjs` 注册后的 server 可在界面挂载。
