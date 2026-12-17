@@ -1,0 +1,5 @@
+' Example Windows autostart file.
+' Run install-windows.ps1 to generate run-hidden.vbs with real paths.
+' Or replace __NODE__ and __DAEMON__ manually.
+Set sh = CreateObject("WScript.Shell")
+sh.Run """__NODE__"" ""__DAEMON__"" --persist", 0, False

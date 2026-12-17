@@ -1,0 +1,20 @@
+{
+  "name": "cherry-mega-cook",
+  "version": "1.0.0",
+  "description": "cherry-mega-cook: MCP bridge for creating and continuing Cherry Studio native agent sessions from external CLIs.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "smoke": "node smoke-test.mjs bridge_status",
+    "register": "node register.mjs",
+    "cleanup": "node cleanup.mjs"
+  }
+}

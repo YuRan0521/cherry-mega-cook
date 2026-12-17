@@ -1,0 +1,11 @@
+node_modules/
+runtime/
+dist/
+run-hidden.vbs
+*.log
+*.sqlite
+*.sqlite-*
+*.db
+.env
+.DS_Store
+Thumbs.db
