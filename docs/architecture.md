@@ -84,11 +84,13 @@ const M = process.getBuiltinModule('module');
 const entries = Object.entries(M._cache || {});
 ```
 
-遍历每个模块的 `exports`，找到：
+遍历每个模块的 `exports` 的值，按形态匹配（Cherry 2.2.12 起打包器会把导出名压缩成 1–2 个字母，比如 `startAgentSessionRun` 变成 `exports.r`、Application 变成 `exports.n`，按导出名已经找不到）：
 
-- 带 `application.get(...)` 的模块 → Electron `app`；
-- 带 `agentSessionService.create(...)` 的模块 → `agentSessionService`；
-- 导出 `startAgentSessionRun` 的模块 → 发送入口。
+- 构造器名为 `bound Application` 且带 `get(...)` 的对象 → Cherry 的服务容器（`app.get('AgentSessionRuntimeService')` 从这里取）；
+- 构造器名为 `AgentSessionService` 且带 `create(...)` / `getById(...)` 的实例 → 会话服务；
+- `v.name === 'startAgentSessionRun'` 的函数 → 发送入口（包成 `{ startAgentSessionRun }` 后调用）。
+
+旧版（≤ 2.2.9）按导出名 `application` / `agentSessionService` / `startAgentSessionRun` 的匹配仍保留作回退；bootstrap 的控制器 `VERSION` 变更后，下一次连接会自动重装。
 
 找到后在 `globalThis` 上安装：
 
@@ -148,12 +150,12 @@ token 写在 `runtime/daemon.json`。`native-client.mjs` 负责按需拉起 daem
 
 桥依赖以下内部行为：
 
-- Cherry 主进程里存在 `agentSessionService` 和 `startAgentSessionRun`；
+- Cherry 主进程模块缓存里能拿到服务容器（`bound Application`）、`AgentSessionService` 实例和 `startAgentSessionRun` 函数（2.2.12 起导出名被压缩，需按形态匹配）；
 - `startAgentSessionRun` 接受 `sessionId`、`userParts`、`listeners`、`requireIdle`、`headless`；
-- `agentSessionService.create` 的签名和 `mcp_server` 表结构；
+- `AgentSessionService.create` 的签名和 `mcp_server` 表结构；
 - Node inspector 的 `Runtime.evaluate` 和 `process._debugProcess`。
 
-Cherry 或 Electron 升级后，如果模块名/签名变化，bootstrap 的 `find(...)` 可能找不到模块。排障时可以用 inspector 打印 `Module._cache` 里的候选 exports，或根据新版本的源码调整匹配条件。
+Cherry 或 Electron 升级后，如果导出值形态或签名变化，bootstrap 的 `findValue(...)` 会抛 `cherry-native: <label> not found`。daemon 现在从 `response.result.exceptionDetails` 读取 CDP 异常，并且只有 bootstrap 返回 `{"ok":true,...}` 才记 `controller ready`，不会再吞错假报成功。排障时用 inspector 打印 `Module._cache` 里的候选 exports，或按新版本调整匹配条件。
 
 ## 7. 验证方法
 

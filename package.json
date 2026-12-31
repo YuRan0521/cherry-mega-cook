@@ -1,6 +1,6 @@
 {
   "name": "cherry-mega-cook",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "cherry-mega-cook: MCP bridge for creating and continuing Cherry Studio native agent sessions from external CLIs.",
   "type": "module",
   "license": "MIT",

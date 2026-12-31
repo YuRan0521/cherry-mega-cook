@@ -106,13 +106,13 @@ daemon 用 Node 的 `process._debugProcess(cherryPid)` 给运行中的 Cherry �
 | 项 | 实测值 |
 |---|---|
 | 操作系统 | Windows 11 Pro 25H2（10.0.26200，x64） |
-| Cherry Studio | 2.2.8 |
-| Electron | 45.2.2 |
-| Cherry 主进程 Node | 24.22.2 |
-| Chromium | 156.0.8078.80 |
+| Cherry Studio | 2.2.12 |
+| Electron | 45.8.2 |
+| Cherry 主进程 Node | 24.24.0 |
+| Chromium | 156.0.8078.159 |
 | 外部 Node | 26.13.1 / 24.x |
 
-Cherry 升级后内部模块名或 `startAgentSessionRun` 签名可能变化；如果桥失效，先看 [排障](#排障)。
+Cherry 升级后内部模块名或 `startAgentSessionRun` 签名可能变化；如果桥失效，先看 [排障](#排障)。从 2.2.12 起主进程 bundle 的导出名被压缩成 1–2 个字母（如 `startAgentSessionRun` → `exports.r`），bootstrap 已改为按函数名 / 构造器名扫描导出值（保留旧导出名回退），不再依赖导出名。
 
 ## 安装
 
@@ -360,7 +360,7 @@ node probe-gateway.mjs <SERVER_ID> bridge_status
 - **9229 可能被占**：如果别的 debugger 已占用 9229，桥会退回作业队列。
 - **工具审批可能无人应答**：原生发送不带 `interactionWindowId`，需要 UI 点“允许”的工具审批可能挂起；给 agent 用 read-only / full-access，或避免需要审批的任务。
 - **provider 余额/配额是外部问题**：例如 DSH 可能返回 `402 insufficient_quota`，不是桥的问题。
-- **Cherry 升级可能破坏兼容**：内部模块名、`startAgentSessionRun` 签名、DB schema 都可能变；升级后先跑自检。
+- **Cherry 升级可能破坏兼容**：内部模块名、`startAgentSessionRun` 签名、DB schema 都可能变；升级后先跑自检（2.2.12 的导出名压缩已在 1.0.1 适配）。
 - **兜底队列有延迟**：0–5 分钟，且带定时任务前缀。
 
 ## 排障
@@ -368,6 +368,7 @@ node probe-gateway.mjs <SERVER_ID> bridge_status
 | 现象 | 处理 |
 |---|---|
 | `native.running:false` | 启动 daemon：`node native-daemon.mjs --persist`；看 `runtime/daemon.log` |
+| `bootstrap: cherry-native: ... not found`，或 `controller ready` 后面没有 `{"ok":true,...}` | Cherry 升级改了主进程 bundle 的导出名 / 类名；按 [docs/architecture.md](docs/architecture.md) 4.2 调整 bootstrap 匹配条件，然后重启 daemon |
 | `Cherry database not found` | 设置 `CHERRY_DATA_DIR` 或 `CHERRY_DB`，确认 `cherrystudio.sqlite` 存在 |
 | 9229 被别的进程占 | 关掉那个 debugger；或接受兜底队列 |
 | `session_send` 返回 `not-started: busy` | 目标会话正在跑一轮，等它结束再发 |
@@ -389,6 +390,7 @@ node probe-gateway.mjs <SERVER_ID> bridge_status
 - CLI ↔ CLI：外部 CLI 通过桥在 Cherry 里建会话，目标 agent 在原生回合里可以继续调用 cross-session 工具。
 - 兜底：作业队列路径可用，但延迟和定时前缀如上面所述。
 - 网关：`/v1/mcps` 代理握手成功；`register.mjs` 注册后的 server 可在界面挂载。
+- Cherry 2.2.12：修复导出名压缩导致的 bootstrap 失效后，Codex（`local`）原生回合约 3.7 秒回复 `OK`；Obsidian 问答（本地，`pi-durable`）约 134 秒完成回复；user 消息仍是纯文本。
 
 ## 目录
 

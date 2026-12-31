@@ -94,23 +94,48 @@ async function ensureInspector(pid) {
 
 // ---------------------------------------------------------------- controller bootstrap
 const BOOTSTRAP = `(() => {
-  const VERSION = 1;
+  const VERSION = 2;
   const g = globalThis;
   if (g.__cherryNativeBridge && g.__cherryNativeBridge.version === VERSION) {
     return JSON.stringify({ ok: true, reused: true, version: VERSION, pid: process.pid });
   }
   const M = process.getBuiltinModule('module');
   const entries = Object.entries(M._cache || {});
-  const find = (pred) => {
+  // Cherry 2.2.12 起主进程打包把导出名压成了 1-2 个字母（streamManager 里
+  // startAgentSessionRun 变成 exports.r，Application 变成 exports.n），不能只按导出名找。
+  // 先按旧导出名匹配，找不到再按函数名 / 构造器名扫描导出值。
+  const findValue = (label, pred) => {
     for (const [file, mod] of entries) {
-      try { if (mod.exports && pred(mod.exports)) return mod.exports; } catch (e) {}
+      let ex;
+      try { ex = mod.exports; } catch (e) { continue; }
+      if (!ex || (typeof ex !== 'object' && typeof ex !== 'function')) continue;
+      let keys;
+      try { keys = Object.keys(ex); } catch (e) { continue; }
+      for (const k of keys) {
+        let v;
+        try { v = ex[k]; } catch (e) { continue; }
+        try { if (pred(v, k)) return v; } catch (e) {}
+      }
     }
-    throw new Error('cherry-native: module not found');
+    throw new Error('cherry-native: ' + label + ' not found');
   };
-  const app = find((e) => e.application && typeof e.application.get === 'function').application;
-  const sessionService = find((e) => e.agentSessionService && typeof e.agentSessionService.create === 'function').agentSessionService;
-  const stream = find((e) => typeof e.startAgentSessionRun === 'function');
+  const app = findValue('application', (v, k) =>
+    v && typeof v === 'object' && typeof v.get === 'function' &&
+    (k === 'application' || (v.constructor && v.constructor.name === 'bound Application'))
+  );
+  const sessionService = findValue('agentSessionService', (v, k) =>
+    v && typeof v === 'object' && typeof v.create === 'function' &&
+    ((v.constructor && v.constructor.name === 'AgentSessionService') ||
+     (k === 'agentSessionService' && typeof v.getById === 'function'))
+  );
+  const startRun = findValue('startAgentSessionRun', (v, k) =>
+    typeof v === 'function' && (k === 'startAgentSessionRun' || v.name === 'startAgentSessionRun')
+  );
+  const stream = { startAgentSessionRun: startRun };
   const runtime = app.get('AgentSessionRuntimeService');
+  if (!runtime || typeof runtime.getInteractionState !== 'function') {
+    throw new Error('cherry-native: AgentSessionRuntimeService unavailable');
+  }
   const runs = Object.create(null);
   const prune = () => {
     const ids = Object.keys(runs);
@@ -249,7 +274,7 @@ async function cdpAlive(client) {
       client.rpc('Runtime.evaluate', { expression: '1', returnByValue: true }),
       new Promise((resolve) => setTimeout(() => resolve(null), 2000)),
     ]);
-    return Boolean(response) && !response.exceptionDetails;
+    return Boolean(response) && !response.result?.exceptionDetails;
   } catch {
     return false;
   }
@@ -272,18 +297,28 @@ async function connect() {
     awaitPromise: true,
   });
   throwIfException(boot, 'bootstrap');
-  log('controller ready', boot.result?.result?.value);
+  const bootValue = boot.result?.result?.value;
+  let bootInfo = null;
+  try { bootInfo = typeof bootValue === 'string' ? JSON.parse(bootValue) : null; } catch { /* ignore */ }
+  if (!bootInfo?.ok) {
+    throw new Error(`bootstrap failed: inspector returned ${JSON.stringify(boot.result?.result)}`);
+  }
+  log('controller ready', bootValue);
   cdp = client;
   cdpPid = pid;
   return cdp;
 }
 
+// rpc() 返回整条 CDP 消息 { id, result: { result: RemoteObject, exceptionDetails? } }。
+// 原来误读 response.exceptionDetails / response.result，bootstrap 抛的异常一直被吞掉。
 function throwIfException(response, label) {
-  if (response.exceptionDetails) {
-    const desc = response.exceptionDetails.exception?.description || response.exceptionDetails.text || 'unknown';
+  const inner = response?.result ?? {};
+  const details = inner.exceptionDetails ?? response?.exceptionDetails;
+  if (details) {
+    const desc = details.exception?.description || details.text || 'unknown';
     throw new Error(`${label}: ${desc}`);
   }
-  const remote = response.result;
+  const remote = inner.result;
   if (remote?.type === 'object' && remote.subtype === 'error') {
     throw new Error(`${label}: ${remote.description || 'error'}`);
   }
